@@ -50,6 +50,26 @@ target_link_libraries(my_target PRIVATE tinylog)
 
 Цель сама выставляет `cxx_std_20` и нужный include-каталог.
 
+### Подключение через CPM.cmake
+
+Релизы публикуют готовый архив `TinyLog_v<version>.zip`, который CPM.cmake
+скачивает и подключает как обычный CMake-проект:
+
+```cmake
+CPMAddPackage(
+    NAME tinylog
+    VERSION 1.0.0
+    URL https://github.com/embeddteam/Tinylog_Pkg_Cpp/releases/download/v1.0.0/TinyLog_v1.0.0.zip
+    URL_HASH SHA256=<хеш из TinyLog_v1.0.0.zip.sha256>
+)
+
+target_link_libraries(my_target PRIVATE tinylog)
+```
+
+Рядом с архивом лежит файл `TinyLog_v<version>.zip.sha256` — его содержимое
+можно подставить в `URL_HASH` (необязательно, но защищает от подмены архива).
+В архиве нет тестов и примеров: CPM собирает только INTERFACE-цель `tinylog`.
+
 ## API
 
 ### `tinylog::print<Format>(args...)`
@@ -205,13 +225,28 @@ ctest --test-dir build --output-on-failure
 из них должен быть отвергнут компилятором, причём перед негативным кейсом
 компилируется позитивный контрольный файл.
 
+### Релизы
+
+Версия проекта хранится в `tinylog/VERSION` (формат `x.y.z`). Релиз запускается
+вручную из GitHub Actions workflow `Release`: он собирает библиотеку, прогоняет
+тесты, проверяет, что получившийся архив подключается через CMake, и публикует
+GitHub Release с тегом `v<version>` и ассетами:
+
+- `TinyLog_v<version>.zip` — архив для CPM.cmake;
+- `TinyLog_v<version>.zip.sha256` — контрольная сумма архива.
+
+Перед запуском достаточно поменять номер в `tinylog/VERSION` и закоммитить его.
+
 ## Структура репозитория
 
 ```
 CMakeLists.txt              # корневой проект: библиотека, примеры, тесты
 tinylog/
   CMakeLists.txt            # INTERFACE-цель tinylog
+  VERSION                   # версия, которую публикует релизный workflow
   Inc/tinylog.hpp           # вся библиотека
+packaging/CMakeLists.txt    # CMake-проект для архива релиза (только цель tinylog)
+.github/workflows/          # CI: ручной релиз с архивом для CPM.cmake
 examples/                   # примеры использования
 tests/                      # тесты CTest + compile_fail-кейсы
 ```

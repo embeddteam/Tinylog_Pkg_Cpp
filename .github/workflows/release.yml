@@ -1,0 +1,93 @@
+name: Release
+
+# Manual release: reads the version from tinylog/VERSION, builds the library,
+# runs the test suite and publishes the CPM.cmake-ready archive
+# TinyLog_v<version>.zip on GitHub Releases.
+on:
+  workflow_dispatch:
+    inputs:
+      prerelease:
+        description: 'Mark the GitHub release as a pre-release'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build, test and publish
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Read version
+        run: |
+          set -euo pipefail
+          VERSION="$(tr -d '[:space:]' < tinylog/VERSION)"
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid tinylog/VERSION '$VERSION': expected x.y.z (optionally with a suffix)"
+            exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "PACKAGE_NAME=TinyLog_v$VERSION" >> "$GITHUB_ENV"
+          echo "Releasing TinyLog v$VERSION"
+
+      - name: Configure
+        run: >-
+          cmake -S . -B build
+          -DCMAKE_BUILD_TYPE=Release
+          -DTINYLOG_BUILD_TESTS=ON
+          -DTINYLOG_BUILD_EXAMPLES=OFF
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Test
+        run: ctest --test-dir build --build-config Release --output-on-failure
+
+      - name: Stage package
+        run: |
+          set -euo pipefail
+          STAGE="dist/$PACKAGE_NAME"
+          mkdir -p "$STAGE"
+          cp packaging/CMakeLists.txt "$STAGE/CMakeLists.txt"
+          cp tinylog/VERSION "$STAGE/VERSION"
+          cp -R tinylog/Inc "$STAGE/Inc"
+          cp README.md "$STAGE/README.md"
+          cd dist
+          zip -r "$PACKAGE_NAME.zip" "$PACKAGE_NAME"
+          sha256sum "$PACKAGE_NAME.zip" > "$PACKAGE_NAME.zip.sha256"
+
+      - name: Verify package is consumable
+        run: |
+          set -euo pipefail
+          SMOKE="$RUNNER_TEMP/smoke"
+          mkdir -p "$SMOKE"
+          cat > "$SMOKE/CMakeLists.txt" <<EOF
+          cmake_minimum_required(VERSION 3.14)
+          project(tinylog_smoke LANGUAGES CXX)
+          add_subdirectory("$PWD/dist/$PACKAGE_NAME" tinylog)
+          add_executable(smoke main.cpp)
+          target_link_libraries(smoke PRIVATE tinylog)
+          EOF
+          printf '#include <tinylog.hpp>\nint main() { tinylog::println<"{}">(42); }\n' > "$SMOKE/main.cpp"
+          cmake -S "$SMOKE" -B "$SMOKE/build" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$SMOKE/build" --config Release
+          "$SMOKE/build/smoke" | grep -qx '42'
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          args=(--title "TinyLog v$VERSION" --generate-notes)
+          if [[ "${{ inputs.prerelease }}" == "true" ]]; then
+            args+=(--prerelease)
+          fi
+          gh release create "v$VERSION" \
+            "dist/$PACKAGE_NAME.zip" \
+            "dist/$PACKAGE_NAME.zip.sha256" \
+            "${args[@]}"
